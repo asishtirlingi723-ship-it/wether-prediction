@@ -6,45 +6,45 @@ export interface CityLocation {
   name: string;
   latitude: number;
   longitude: number;
-  country?: string;
-  countryCode?: string;
-  admin1?: string;
-  timezone?: string;
+  country?: string | null;
+  countryCode?: string | null;
+  admin1?: string | null;
+  timezone?: string | null;
 }
 
 export interface CurrentWeather {
   time: string;
-  temperature: number; // °C
-  apparentTemperature: number; // °C
-  humidity: number; // %
+  temperature: number;
+  apparentTemperature: number;
+  humidity: number;
   isDay: boolean;
-  precipitation: number; // mm
-  rain: number; // mm
-  snowfall: number; // cm
+  precipitation: number;
+  rain: number;
+  snowfall: number;
   weatherCode: number;
-  cloudCover: number; // %
-  pressureMsl: number; // hPa
-  windSpeed: number; // km/h
-  windDirection: number; // degrees
-  windGusts: number; // km/h
-  visibilityKm: number; // km (from current hour)
-  uvIndex: number; // (from current hour)
+  cloudCover: number;
+  pressureMsl: number;
+  windSpeed: number;
+  windDirection: number;
+  windGusts: number;
+  visibilityKm: number;
+  uvIndex: number;
 }
 
 export interface HourlyForecastPoint {
   time: string;
   hourLabel: string;
   fullTimeLabel: string;
-  temperature: number; // °C
-  apparentTemperature: number; // °C
-  humidity: number; // %
-  precipitationProbability: number; // %
-  precipitation: number; // mm
+  temperature: number;
+  apparentTemperature: number;
+  humidity: number;
+  precipitationProbability: number;
+  precipitation: number;
   weatherCode: number;
-  pressureMsl: number; // hPa
-  visibilityKm: number; // km
-  windSpeed: number; // km/h
-  windDirection: number; // degrees
+  pressureMsl: number;
+  visibilityKm: number;
+  windSpeed: number;
+  windDirection: number;
   uvIndex: number;
   isDay: boolean;
 }
@@ -54,19 +54,19 @@ export interface DailyForecastPoint {
   dayName: string;
   shortDate: string;
   weatherCode: number;
-  temperatureMax: number; // °C
-  temperatureMin: number; // °C
-  apparentTemperatureMax: number; // °C
-  apparentTemperatureMin: number; // °C
+  temperatureMax: number;
+  temperatureMin: number;
+  apparentTemperatureMax: number;
+  apparentTemperatureMin: number;
   sunrise: string;
   sunset: string;
   uvIndexMax: number;
-  precipitationSum: number; // mm
-  rainSum: number; // mm
-  precipitationProbabilityMax: number; // %
-  windSpeedMax: number; // km/h
-  windGustsMax: number; // km/h
-  windDirectionDominant: number; // degrees
+  precipitationSum: number;
+  rainSum: number;
+  precipitationProbabilityMax: number;
+  windSpeedMax: number;
+  windGustsMax: number;
+  windDirectionDominant: number;
 }
 
 export type WeatherAlertType =
@@ -85,7 +85,7 @@ export interface WeatherAlert {
   severity: WeatherAlertSeverity;
   title: string;
   description: string;
-  source: 'Live Forecast Threshold' | 'National Weather Service';
+  source: 'Application-Generated Advisory' | 'National Weather Service (Official)';
   metricValue?: string;
   timeframe?: string;
 }
@@ -100,6 +100,7 @@ export interface WeatherData {
   hourlyNext24: HourlyForecastPoint[];
   hourlyAll: HourlyForecastPoint[];
   daily14: DailyForecastPoint[];
+  extendedSupportedDays: number;
   alerts: WeatherAlert[];
   lastUpdatedIso: string;
 }
@@ -118,4 +119,56 @@ export interface BatchCitySnapshot {
     precipProb: number;
     weatherCode: number;
   }[];
+}
+
+export interface RegressionMetrics {
+  modelName: 'Linear Regression' | 'Random Forest' | 'Gradient Boosting';
+  mae: number;
+  rmse: number;
+  r2: number;
+}
+
+export interface HistoricalComparisonPoint {
+  time: string;
+  label: string;
+  actualTemp: number;
+  predictedTemp: number;
+  linearTemp: number;
+}
+
+export interface MlHourlyPredictionPoint {
+  time: string;
+  hourLabel: string;
+  predictedTemp: number;
+  predictedHumidity: number;
+  predictedPrecipitation: number;
+  predictedWindSpeed: number;
+  rainLikelihood: number;
+  weatherTrend: 'Warming' | 'Cooling' | 'Steady';
+}
+
+export interface MlModelSummary {
+  bestModelName: string;
+  trainedAt: string;
+  startDate: string;
+  endDate: string;
+  sampleCount: number;
+  trainCount: number;
+  testCount: number;
+  comparisonMetrics: RegressionMetrics[];
+  targetMetrics: {
+    temperature: RegressionMetrics;
+    humidity: RegressionMetrics;
+    precipitation: RegressionMetrics;
+    windSpeed: RegressionMetrics;
+  };
+  historicalComparison: HistoricalComparisonPoint[];
+  featureNames: string[];
+}
+
+export interface MlPredictionResponse {
+  status: 'ready' | 'insufficient_data';
+  message?: string;
+  modelSummary?: MlModelSummary;
+  predictions?: MlHourlyPredictionPoint[];
 }

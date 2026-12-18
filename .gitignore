@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+__pycache__/
+*.py[cod]
+*.pkl
+*.joblib
+backend/venv/
+venv/
+data/*.db
+data/ml_models/*.json
+backend/ml/models/*.joblib

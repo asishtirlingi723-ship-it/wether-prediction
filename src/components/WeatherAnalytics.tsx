@@ -34,6 +34,7 @@ export function WeatherAnalytics({
   theme,
 }: WeatherAnalyticsProps) {
   const [horizon, setHorizon] = useState<HorizonMode>('24h');
+  const [dateWindow, setDateWindow] = useState<'all' | 'week1' | 'week2'>('all');
 
   const isDark = theme === 'dark';
   const gridStroke = isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.08)';
@@ -78,29 +79,35 @@ export function WeatherAnalytics({
     [hourlyNext24, unit]
   );
 
+  const filteredDailySlice = useMemo(() => {
+    if (horizon === '7d') return daily14.slice(0, 7);
+    if (dateWindow === 'week1') return daily14.slice(0, 7);
+    if (dateWindow === 'week2') return daily14.slice(7, 14);
+    return daily14;
+  }, [daily14, horizon, dateWindow]);
+
   const dailyChartData = useMemo(() => {
-    const days = horizon === '14d' ? daily14 : daily14.slice(0, 7);
-    return days.map((d) => ({
-        label: horizon === '14d' ? d.shortDate : d.dayName,
-        high: Number(convertTemp(d.temperatureMax, unit).toFixed(1)),
-        low: Number(convertTemp(d.temperatureMin, unit).toFixed(1)),
-        precipProb: d.precipitationProbabilityMax,
-        rainMm: Number(d.precipitationSum.toFixed(1)),
-        humidity: dailyHumidityByDate.get(d.date) ?? 0,
-        wind: convertWindSpeed(d.windSpeedMax, unit),
-        gusts: convertWindSpeed(d.windGustsMax, unit),
-      }));
-  }, [daily14, dailyHumidityByDate, horizon, unit]);
+    return filteredDailySlice.map((d) => ({
+      label: horizon === '14d' || dateWindow === 'week2' ? d.shortDate : d.dayName,
+      high: Number(convertTemp(d.temperatureMax, unit).toFixed(1)),
+      low: Number(convertTemp(d.temperatureMin, unit).toFixed(1)),
+      precipProb: d.precipitationProbabilityMax,
+      rainMm: Number(d.precipitationSum.toFixed(1)),
+      humidity: dailyHumidityByDate.get(d.date) ?? 0,
+      wind: convertWindSpeed(d.windSpeedMax, unit),
+      gusts: convertWindSpeed(d.windGustsMax, unit),
+    }));
+  }, [filteredDailySlice, dailyHumidityByDate, horizon, dateWindow, unit]);
 
   const comparisonDays = useMemo(
     () =>
-      (horizon === '14d' ? daily14 : daily14.slice(0, 7)).map((d) => ({
-        label: horizon === '14d' ? d.shortDate : d.dayName,
+      filteredDailySlice.map((d) => ({
+        label: horizon === '14d' || dateWindow === 'week2' ? d.shortDate : d.dayName,
         high: Number(convertTemp(d.temperatureMax, unit).toFixed(1)),
         low: Number(convertTemp(d.temperatureMin, unit).toFixed(1)),
         precipProb: d.precipitationProbabilityMax,
       })),
-    [daily14, horizon, unit]
+    [filteredDailySlice, horizon, dateWindow, unit]
   );
 
   const sharedTelemetrySeries = useMemo(() => {
@@ -119,32 +126,47 @@ export function WeatherAnalytics({
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div>
           <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
-            Weather Prediction & Analytics
+            Weather Analytics Dashboard
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Interactive telemetry trends for temperature, rainfall probability, humidity, wind, and daily comparison.
           </p>
         </div>
 
-        <div
-          role="group"
-          aria-label="Analytics timeframe"
-          className="inline-flex items-center p-0.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80"
-        >
-          {(['24h', '7d', '14d'] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setHorizon(mode)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                horizon === mode
-                  ? 'bg-sky-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {horizon === '14d' && (
+            <select
+              value={dateWindow}
+              onChange={(e) => setDateWindow(e.target.value as 'all' | 'week1' | 'week2')}
+              aria-label="Filter forecast dates"
+              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500"
             >
-              {mode === '24h' ? 'Next 24 Hours' : mode === '7d' ? '7 Days' : '14 Days'}
-            </button>
-          ))}
+              <option value="all">All 14 Days</option>
+              <option value="week1">Days 1–7</option>
+              <option value="week2">Days 8–14</option>
+            </select>
+          )}
+
+          <div
+            role="group"
+            aria-label="Analytics timeframe"
+            className="inline-flex items-center p-0.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-700/80"
+          >
+            {(['24h', '7d', '14d'] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setHorizon(mode)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  horizon === mode
+                    ? 'bg-sky-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {mode === '24h' ? 'Next 24 Hours' : mode === '7d' ? '7 Days' : '14 Days'}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

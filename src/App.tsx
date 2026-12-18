@@ -1,15 +1,38 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CloudSun, Clock } from 'lucide-react';
+import { motion, useReducedMotion } from 'framer-motion';
+import { Clock, CloudSun } from 'lucide-react';
+import { AiWeatherPrediction } from './components/AiWeatherPrediction';
+import { AnimatedWeatherBackdrop } from './components/AnimatedWeatherBackdrop';
 import { CurrentWeatherCard } from './components/CurrentWeatherCard';
 import { DailyForecast } from './components/DailyForecast';
 import { FavoritesAndCompare } from './components/FavoritesAndCompare';
 import { HourlyForecast } from './components/HourlyForecast';
+import { MlModelPerformance } from './components/MlModelPerformance';
 import { Navbar } from './components/Navbar';
 import { WeatherAlerts } from './components/WeatherAlerts';
 import { WeatherAnalytics } from './components/WeatherAnalytics';
 import { WeatherErrorBanner, WeatherSkeleton } from './components/WeatherSkeleton';
-import { fetchWeatherForecast, reverseGeocode } from './services/weatherApi';
-import { CityLocation, TemperatureUnit, ThemeMode, WeatherData } from './types/weather';
+import {
+  addFavoriteCity,
+  clearSearchHistoryApi,
+  fetchFavorites,
+  fetchMlPredictions,
+  fetchPreferences,
+  fetchSearchHistory,
+  fetchWeatherForecast,
+  recordSearchHistory,
+  removeFavoriteCity,
+  reverseGeocode,
+  savePreference,
+  trainMlModels,
+} from './services/weatherApi';
+import {
+  CityLocation,
+  MlPredictionResponse,
+  TemperatureUnit,
+  ThemeMode,
+  WeatherData,
+} from './types/weather';
 
 const DEFAULT_CITY: CityLocation = {
   id: '51.5085,-0.1257',
@@ -46,54 +69,23 @@ const DEFAULT_COMPARE_CITIES: CityLocation[] = [
   },
 ];
 
-const STORAGE_KEYS = {
-  theme: 'skycast_theme_v1',
-  unit: 'skycast_unit_v1',
-  selectedCity: 'skycast_selected_city_v1',
-  favorites: 'skycast_favorites_v1',
-  recent: 'skycast_recent_v1',
-  compare: 'skycast_compare_v1',
-};
-
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 export default function App() {
+  const shouldReduceMotion = useReducedMotion();
+
   const [theme, setTheme] = useState<ThemeMode>(() => {
-    const saved = readStorage<ThemeMode | null>(STORAGE_KEYS.theme, null);
-    if (saved === 'dark' || saved === 'light') return saved;
     if (typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) {
       return 'dark';
     }
     return 'light';
   });
-
-  const [unit, setUnit] = useState<TemperatureUnit>(() =>
-    readStorage<TemperatureUnit>(STORAGE_KEYS.unit, 'C')
-  );
-
-  const [selectedCity, setSelectedCity] = useState<CityLocation>(() =>
-    readStorage<CityLocation>(STORAGE_KEYS.selectedCity, DEFAULT_CITY)
-  );
-
-  const [favorites, setFavorites] = useState<CityLocation[]>(() =>
-    readStorage<CityLocation[]>(STORAGE_KEYS.favorites, [DEFAULT_CITY, DEFAULT_COMPARE_CITIES[2]])
-  );
-
-  const [recentSearches, setRecentSearches] = useState<CityLocation[]>(() =>
-    readStorage<CityLocation[]>(STORAGE_KEYS.recent, [])
-  );
-
-  const [compareCities, setCompareCities] = useState<CityLocation[]>(() =>
-    readStorage<CityLocation[]>(STORAGE_KEYS.compare, DEFAULT_COMPARE_CITIES)
-  );
+  const [unit, setUnit] = useState<TemperatureUnit>('C');
+  const [selectedCity, setSelectedCity] = useState<CityLocation>(DEFAULT_CITY);
+  const [favorites, setFavorites] = useState<CityLocation[]>([
+    DEFAULT_CITY,
+    DEFAULT_COMPARE_CITIES[2],
+  ]);
+  const [recentSearches, setRecentSearches] = useState<CityLocation[]>([]);
+  const [compareCities, setCompareCities] = useState<CityLocation[]>(DEFAULT_COMPARE_CITIES);
 
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,6 +95,41 @@ export default function App() {
   const [geoNotice, setGeoNotice] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
+  // Machine Learning Prediction & Model State
+  const [mlData, setMlData] = useState<MlPredictionResponse | null>(null);
+  const [mlLoading, setMlLoading] = useState(false);
+  const [mlTraining, setMlTraining] = useState(false);
+  const [mlError, setMlError] = useState<string | null>(null);
+
+  // Hydrate favorites, search history, and preferences from SQLite backend on initial boot
+  useEffect(() => {
+    let active = true;
+    Promise.all([fetchFavorites(), fetchSearchHistory(), fetchPreferences()])
+      .then(([favs, hist, prefs]) => {
+        if (!active) return;
+        if (favs.length > 0) setFavorites(favs);
+        setRecentSearches(hist);
+        if (prefs.theme === 'dark' || prefs.theme === 'light') {
+          setTheme(prefs.theme);
+        }
+        if (prefs.unit === 'C' || prefs.unit === 'F') {
+          setUnit(prefs.unit);
+        }
+        if (prefs.selectedCity && typeof (prefs.selectedCity as CityLocation).latitude === 'number') {
+          setSelectedCity(prefs.selectedCity as CityLocation);
+        }
+        if (Array.isArray(prefs.compareCities) && prefs.compareCities.length > 0) {
+          setCompareCities(prefs.compareCities as CityLocation[]);
+        }
+      })
+      .catch(() => {
+        // Initial fallback values remain active if DB bootstrap fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Sync dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -111,28 +138,7 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(theme));
   }, [theme]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.unit, JSON.stringify(unit));
-  }, [unit]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.selectedCity, JSON.stringify(selectedCity));
-  }, [selectedCity]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(favorites));
-  }, [favorites]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.recent, JSON.stringify(recentSearches));
-  }, [recentSearches]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.compare, JSON.stringify(compareCities));
-  }, [compareCities]);
 
   const loadWeather = useCallback(async (city: CityLocation, backgroundRefresh = false) => {
     if (backgroundRefresh) {
@@ -143,7 +149,7 @@ export default function App() {
     setError(null);
 
     try {
-      const liveData = await fetchWeatherForecast(city);
+      const liveData = await fetchWeatherForecast(city, backgroundRefresh);
       setWeatherData(liveData);
     } catch (err) {
       setError((err as Error).message || 'Unable to retrieve live weather forecast.');
@@ -153,12 +159,27 @@ export default function App() {
     }
   }, []);
 
-  // Load weather whenever selectedCity changes
+  const loadMlForecast = useCallback(async (city: CityLocation) => {
+    setMlLoading(true);
+    setMlError(null);
+    try {
+      const res = await fetchMlPredictions(city, true);
+      setMlData(res);
+    } catch (err) {
+      setMlError((err as Error).message || 'Unable to load ML prediction.');
+      setMlData(null);
+    } finally {
+      setMlLoading(false);
+    }
+  }, []);
+
+  // Load live weather + ML forecast whenever selectedCity changes
   useEffect(() => {
     loadWeather(selectedCity, false);
-  }, [selectedCity, loadWeather]);
+    loadMlForecast(selectedCity);
+  }, [selectedCity, loadWeather, loadMlForecast]);
 
-  // Periodic automatic live refresh every 5 minutes
+  // Automatic periodic weather refresh every 5 minutes
   useEffect(() => {
     const intervalId = setInterval(() => {
       loadWeather(selectedCity, true);
@@ -167,18 +188,49 @@ export default function App() {
     return () => clearInterval(intervalId);
   }, [selectedCity, loadWeather]);
 
-  function handleSelectCity(city: CityLocation) {
+  async function handleSelectCity(city: CityLocation) {
     setGeoNotice(null);
     setSelectedCity(city);
-    setRecentSearches((prev) => {
-      const filtered = prev.filter((item) => item.id !== city.id);
-      return [city, ...filtered].slice(0, 8);
+    savePreference('selectedCity', city).catch(() => {});
+    try {
+      const updatedHistory = await recordSearchHistory(city);
+      setRecentSearches(updatedHistory);
+    } catch {
+      setRecentSearches((prev) => [city, ...prev.filter((i) => i.id !== city.id)].slice(0, 8));
+    }
+  }
+
+  function handleToggleUnit(nextUnit: TemperatureUnit) {
+    setUnit(nextUnit);
+    savePreference('unit', nextUnit).catch(() => {});
+  }
+
+  function handleToggleTheme() {
+    setTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      savePreference('theme', next).catch(() => {});
+      return next;
     });
   }
 
   function handleManualRefresh() {
     loadWeather(selectedCity, true);
+    loadMlForecast(selectedCity);
     setRefreshTrigger((n) => n + 1);
+  }
+
+  async function handleTrainModel(daysBack: number) {
+    setMlTraining(true);
+    setMlError(null);
+    try {
+      await trainMlModels(selectedCity, daysBack);
+      const refreshedPreds = await fetchMlPredictions(selectedCity, false);
+      setMlData(refreshedPreds);
+    } catch (err) {
+      setMlError((err as Error).message || 'ML training pipeline failed.');
+    } finally {
+      setMlTraining(false);
+    }
   }
 
   function handleUseCurrentLocation() {
@@ -195,7 +247,7 @@ export default function App() {
         try {
           const { latitude, longitude } = pos.coords;
           const resolvedCity = await reverseGeocode(latitude, longitude);
-          handleSelectCity(resolvedCity);
+          await handleSelectCity(resolvedCity);
         } catch {
           setGeoNotice('Could not determine your city name, please try searching manually.');
         } finally {
@@ -217,28 +269,50 @@ export default function App() {
   const isCurrentFavorite = favorites.some((f) => f.id === selectedCity.id);
   const isCurrentInCompare = compareCities.some((c) => c.id === selectedCity.id);
 
-  function handleToggleFavorite() {
-    setFavorites((prev) => {
-      if (prev.some((f) => f.id === selectedCity.id)) {
-        return prev.filter((f) => f.id !== selectedCity.id);
+  async function handleToggleFavorite() {
+    try {
+      if (isCurrentFavorite) {
+        const updated = await removeFavoriteCity(selectedCity.id);
+        setFavorites(updated);
+      } else {
+        const updated = await addFavoriteCity(selectedCity);
+        setFavorites(updated);
       }
-      return [selectedCity, ...prev];
-    });
+    } catch {
+      setFavorites((prev) =>
+        isCurrentFavorite
+          ? prev.filter((f) => f.id !== selectedCity.id)
+          : [selectedCity, ...prev]
+      );
+    }
+  }
+
+  async function handleRemoveFavorite(id: string) {
+    try {
+      const updated = await removeFavoriteCity(id);
+      setFavorites(updated);
+    } catch {
+      setFavorites((prev) => prev.filter((f) => f.id !== id));
+    }
   }
 
   function handleToggleCompare() {
     setCompareCities((prev) => {
-      if (prev.some((c) => c.id === selectedCity.id)) {
-        return prev.filter((c) => c.id !== selectedCity.id);
-      }
-      if (prev.length >= 4) {
-        return [...prev.slice(0, 3), selectedCity];
-      }
-      return [...prev, selectedCity];
+      const next = prev.some((c) => c.id === selectedCity.id)
+        ? prev.filter((c) => c.id !== selectedCity.id)
+        : prev.length >= 4
+          ? [...prev.slice(0, 3), selectedCity]
+          : [...prev, selectedCity];
+      savePreference('compareCities', next).catch(() => {});
+      return next;
     });
   }
 
-  // Dynamic sky canvas gradient matching day/night & weather mood
+  async function handleClearRecent() {
+    setRecentSearches([]);
+    clearSearchHistoryApi().catch(() => {});
+  }
+
   const isDay = weatherData ? weatherData.current.isDay : theme === 'light';
   const canvasBackground =
     theme === 'dark'
@@ -247,149 +321,204 @@ export default function App() {
         ? 'bg-gradient-to-br from-sky-100 via-blue-50 to-slate-100'
         : 'bg-gradient-to-br from-slate-200 via-sky-100 to-indigo-100';
 
+  const sectionAnim = shouldReduceMotion
+    ? {}
+    : {
+        initial: { opacity: 0, y: 12 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const },
+      };
+
   return (
-    <div id="top" className={`min-h-screen transition-colors duration-300 ${canvasBackground}`}>
-      <Navbar
-        unit={unit}
-        onToggleUnit={setUnit}
+    <div id="top" className={`relative min-h-screen transition-colors duration-300 ${canvasBackground}`}>
+      <AnimatedWeatherBackdrop
+        weatherCode={weatherData?.current.weatherCode}
+        isDay={isDay}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onSelectCity={handleSelectCity}
-        onUseCurrentLocation={handleUseCurrentLocation}
-        isLocating={isLocating}
-        onRefresh={handleManualRefresh}
-        isRefreshing={isRefreshing}
-        recentSearches={recentSearches}
-        onClearRecent={() => setRecentSearches([])}
       />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
-        {geoNotice && (
-          <div
-            role="status"
-            className="rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/50 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-4"
-          >
-            <span>{geoNotice}</span>
-            <button
-              type="button"
-              onClick={() => setGeoNotice(null)}
-              className="text-xs font-semibold hover:underline cursor-pointer shrink-0"
+      <div className="relative z-10">
+        {/* 1. Top Navigation */}
+        <Navbar
+          unit={unit}
+          onToggleUnit={handleToggleUnit}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onSelectCity={handleSelectCity}
+          onUseCurrentLocation={handleUseCurrentLocation}
+          isLocating={isLocating}
+          onRefresh={handleManualRefresh}
+          isRefreshing={isRefreshing}
+          recentSearches={recentSearches}
+          onClearRecent={handleClearRecent}
+        />
+
+        <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-8">
+          {geoNotice && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/90 dark:bg-amber-950/50 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200 flex items-center justify-between gap-4"
             >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {error && !loading && (
-          <WeatherErrorBanner message={error} onRetry={() => loadWeather(selectedCity, false)} />
-        )}
-
-        {loading ? (
-          <WeatherSkeleton />
-        ) : (
-          weatherData && (
-            <>
-              {/* Weather Alerts Section */}
-              <WeatherAlerts alerts={weatherData.alerts} cityName={weatherData.location.name} />
-
-              {/* Main Current Weather Card */}
-              <CurrentWeatherCard
-                data={weatherData}
-                unit={unit}
-                isFavorite={isCurrentFavorite}
-                onToggleFavorite={handleToggleFavorite}
-                isInCompare={isCurrentInCompare}
-                onToggleCompare={handleToggleCompare}
-              />
-
-              {/* Hourly Forecast */}
-              <HourlyForecast hourly={weatherData.hourlyNext24} unit={unit} />
-
-              {/* 7-Day / 14-Day Forecast */}
-              <DailyForecast daily14={weatherData.daily14} unit={unit} />
-
-              {/* Interactive Recharts Analytics */}
-              <WeatherAnalytics
-                hourlyNext24={weatherData.hourlyNext24}
-                hourlyAll={weatherData.hourlyAll}
-                daily14={weatherData.daily14}
-                unit={unit}
-                theme={theme}
-              />
-
-              {/* Favorite Cities & Multi-City Comparison */}
-              <FavoritesAndCompare
-                currentCity={weatherData.location}
-                favorites={favorites}
-                onSelectCity={handleSelectCity}
-                onRemoveFavorite={(id) => setFavorites((prev) => prev.filter((f) => f.id !== id))}
-                onSaveCurrentAsFavorite={() => {
-                  if (!isCurrentFavorite) handleToggleFavorite();
-                }}
-                isCurrentFavorite={isCurrentFavorite}
-                compareCities={compareCities}
-                onAddCompareCity={(city) => {
-                  setCompareCities((prev) => {
-                    if (prev.some((c) => c.id === city.id) || prev.length >= 4) return prev;
-                    return [...prev, city];
-                  });
-                }}
-                onRemoveCompareCity={(id) =>
-                  setCompareCities((prev) => prev.filter((c) => c.id !== id))
-                }
-                unit={unit}
-                theme={theme}
-                refreshTrigger={refreshTrigger}
-              />
-            </>
-          )
-        )}
-      </main>
-
-      {/* Footer with Real API Attribution */}
-      <footer className="border-t border-slate-200/80 dark:border-slate-800/80 mt-10 bg-white/60 dark:bg-slate-950/60 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-400">
-          <div className="flex items-center gap-2">
-            <CloudSun className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
-            <span>
-              SkyCast Weather Platform · Live forecasts & geocoding powered by{' '}
-              <a
-                href="https://open-meteo.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-sky-700 dark:text-sky-400 hover:underline"
+              <span>{geoNotice}</span>
+              <button
+                type="button"
+                onClick={() => setGeoNotice(null)}
+                className="text-xs font-semibold hover:underline cursor-pointer shrink-0"
               >
-                Open-Meteo API
-              </a>
-              {' '}and{' '}
-              <a
-                href="https://www.weather.gov/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-sky-700 dark:text-sky-400 hover:underline"
-              >
-                NOAA / NWS
-              </a>
-              .
-            </span>
-          </div>
-
-          {weatherData && (
-            <div className="flex items-center gap-1.5 tabular-nums">
-              <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-              <span>
-                Last synced{' '}
-                {new Intl.DateTimeFormat('en-US', {
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  second: '2-digit',
-                }).format(new Date(weatherData.lastUpdatedIso))}{' '}
-                · Auto-updates every 5 min
-              </span>
+                Dismiss
+              </button>
             </div>
           )}
-        </div>
-      </footer>
+
+          {error && !loading && (
+            <WeatherErrorBanner message={error} onRetry={() => loadWeather(selectedCity, false)} />
+          )}
+
+          {loading ? (
+            <WeatherSkeleton />
+          ) : (
+            weatherData && (
+              <>
+                {/* 2 & 3. Current Weather Overview & Weather Statistics Cards */}
+                <motion.div {...sectionAnim}>
+                  <CurrentWeatherCard
+                    data={weatherData}
+                    unit={unit}
+                    isFavorite={isCurrentFavorite}
+                    onToggleFavorite={handleToggleFavorite}
+                    isInCompare={isCurrentInCompare}
+                    onToggleCompare={handleToggleCompare}
+                  />
+                </motion.div>
+
+                {/* 4. 24-Hour Hourly Forecast */}
+                <motion.div {...sectionAnim}>
+                  <HourlyForecast hourly={weatherData.hourlyNext24} unit={unit} />
+                </motion.div>
+
+                {/* 5. 7-Day & 14-Day Extended Weather Forecast */}
+                <motion.div {...sectionAnim}>
+                  <DailyForecast daily14={weatherData.daily14} unit={unit} />
+                </motion.div>
+
+                {/* 6. AI-Powered Weather Prediction */}
+                <motion.div {...sectionAnim}>
+                  <AiWeatherPrediction
+                    cityName={weatherData.location.name}
+                    mlData={mlData}
+                    mlLoading={mlLoading}
+                    mlTraining={mlTraining}
+                    mlError={mlError}
+                    onTrainModel={handleTrainModel}
+                    hourlyForecast={weatherData.hourlyNext24}
+                    unit={unit}
+                    theme={theme}
+                  />
+                </motion.div>
+
+                {/* 7. Weather Analytics Charts */}
+                <motion.div {...sectionAnim}>
+                  <WeatherAnalytics
+                    hourlyNext24={weatherData.hourlyNext24}
+                    hourlyAll={weatherData.hourlyAll}
+                    daily14={weatherData.daily14}
+                    unit={unit}
+                    theme={theme}
+                  />
+                </motion.div>
+
+                {/* 8. Weather Alerts & Advisories */}
+                <motion.div {...sectionAnim}>
+                  <WeatherAlerts alerts={weatherData.alerts} cityName={weatherData.location.name} />
+                </motion.div>
+
+                {/* 9 & 10. Favorite Cities & Multi-City Weather Comparison */}
+                <motion.div {...sectionAnim}>
+                  <FavoritesAndCompare
+                    currentCity={weatherData.location}
+                    favorites={favorites}
+                    onSelectCity={handleSelectCity}
+                    onRemoveFavorite={handleRemoveFavorite}
+                    onSaveCurrentAsFavorite={() => {
+                      if (!isCurrentFavorite) handleToggleFavorite();
+                    }}
+                    isCurrentFavorite={isCurrentFavorite}
+                    compareCities={compareCities}
+                    onAddCompareCity={(city) => {
+                      setCompareCities((prev) => {
+                        if (prev.some((c) => c.id === city.id) || prev.length >= 4) return prev;
+                        const next = [...prev, city];
+                        savePreference('compareCities', next).catch(() => {});
+                        return next;
+                      });
+                    }}
+                    onRemoveCompareCity={(id) => {
+                      setCompareCities((prev) => {
+                        const next = prev.filter((c) => c.id !== id);
+                        savePreference('compareCities', next).catch(() => {});
+                        return next;
+                      });
+                    }}
+                    unit={unit}
+                    theme={theme}
+                    refreshTrigger={refreshTrigger}
+                  />
+                </motion.div>
+
+                {/* 11. Machine Learning Model Performance */}
+                <motion.div {...sectionAnim}>
+                  <MlModelPerformance mlData={mlData} unit={unit} theme={theme} />
+                </motion.div>
+              </>
+            )
+          )}
+        </main>
+
+        {/* 12. Footer with Open-Meteo API Attribution */}
+        <footer className="border-t border-slate-200/80 dark:border-slate-800/80 mt-10 bg-white/60 dark:bg-slate-950/60 backdrop-blur-md">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-400">
+            <div className="flex items-center gap-2">
+              <CloudSun className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
+              <span>
+                SkyCast AI Weather Platform · Live forecasts, historical archives & geocoding by{' '}
+                <a
+                  href="https://open-meteo.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-sky-700 dark:text-sky-400 hover:underline"
+                >
+                  Open-Meteo API
+                </a>
+                {' '}and{' '}
+                <a
+                  href="https://www.weather.gov/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-sky-700 dark:text-sky-400 hover:underline"
+                >
+                  NOAA / NWS
+                </a>
+                .
+              </span>
+            </div>
+
+            {weatherData && (
+              <div className="flex items-center gap-1.5 tabular-nums">
+                <Clock className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+                <span>
+                  Last synced{' '}
+                  {new Intl.DateTimeFormat('en-US', {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  }).format(new Date(weatherData.lastUpdatedIso))}{' '}
+                  · Auto-updates every 5 min
+                </span>
+              </div>
+            )}
+          </div>
+        </footer>
+      </div>
     </div>
   );
 }

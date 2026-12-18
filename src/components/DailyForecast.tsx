@@ -37,7 +37,9 @@ export function DailyForecast({ daily14, unit }: DailyForecastProps) {
             {range === '7d' ? '7-Day Forecast' : '14-Day Extended Forecast'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Click any day for sunrise, UV peak, and wind gusts.
+            {range === '14d'
+              ? `Showing ${visibleDays.length}-day Open-Meteo extended outlook. Medium-range accuracy decreases beyond day 7.`
+              : 'Click any day for sunrise, UV peak, and wind gusts.'}
           </p>
         </div>
 
