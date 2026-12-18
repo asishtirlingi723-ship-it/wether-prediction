@@ -1,0 +1,6 @@
+{
+  "name": "SkyCast — Live Weather Prediction & Forecasting",
+  "description": "Real-time global weather forecasting, 24-hour and 14-day predictions, interactive Recharts analytics, severe weather alerts, and multi-city comparison powered by Open-Meteo.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
